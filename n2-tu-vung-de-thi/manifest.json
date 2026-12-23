@@ -1,0 +1,17 @@
+{
+  "name": "N2 Từ vựng đề thi 2010–2024",
+  "short_name": "N2 語彙過去問",
+  "description": "Từ vựng JLPT N2 từng ra đề 2010–2024: furigana, từ đồng nghĩa, flashcard, trắc nghiệm theo kỳ thi và dạng đề",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#1f3a5f",
+  "lang": "vi",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
