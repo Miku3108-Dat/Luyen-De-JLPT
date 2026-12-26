@@ -126,6 +126,18 @@ textarea { font: inherit; font-size: 16px; color: var(--ink); background: var(--
 input { font-size: 16px; }
 #logCard > .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #logCard > .row label:first-child { grid-column: 1 / -1; }
+/* Giờ theo tuần */
+.days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 12px 0 4px; text-align: center; font-size: 11px; color: var(--muted); }
+.days div { background: var(--bg); border-radius: 8px; padding: 6px 0; }
+.days div.has { background: var(--chieu-bg); }
+.days div.today { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.days b { display: block; font-size: 13px; color: var(--ink); }
+.wkbar { height: 10px; background: var(--track); border-radius: 5px; overflow: hidden; margin-top: 10px; }
+.wkbar i, .wkrow .mini i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s ease-out; }
+i.near { background: var(--warn) !important; } i.over { background: var(--bad) !important; }
+.wkrow { appearance: none; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; text-align: left; cursor: pointer; display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 11px 0; }
+.wkrow[aria-pressed="true"] { font-weight: 600; }
+.wkmsg { margin: 10px 0 0; padding: 9px 12px; border-radius: 8px; background: var(--bg); font-size: 13px; }
 /* Chế độ sửa */
 #logCard { scroll-margin-top: 12px; }
 #logCard.editing { border-color: var(--warn); animation: editPulse 1.8s ease-in-out infinite; }
@@ -201,6 +213,16 @@ input { font-size: 16px; }
     <p class="note">Một ngày lưu được nhiều ca. Lưu lại cùng ngày và cùng giờ vào sẽ ghi đè. Ca trưa 9–13h và ca chiều sớm 13–17h chỉ tính lương cơ bản. Phụ cấp tính theo giờ trên đồng hồ: 5–9h +310円, 17–22h +120円, 22–5h +310円. Ngoài các khung đó chỉ tính lương cơ bản. Ca sáng sớm 1–6h ghi theo ngày dương lịch của 1h sáng.</p>
   </section>
 
+  <section class="card" id="wkCard">
+    <div class="top" style="margin-bottom:10px;flex-wrap:nowrap;align-items:center"><button class="ghost" id="prevW" aria-label="Tuần trước">◀</button><h2 id="wkTitle" style="margin:0;text-align:center"></h2><button class="ghost" id="nextW" aria-label="Tuần sau">▶</button></div>
+    <div class="kv" id="wkKv"></div>
+    <div class="wkbar" id="wkBar"></div>
+    <div class="days num" id="wkDays"></div>
+    <p class="wkmsg" id="wkMsg"></p>
+    <div id="wkList" style="margin-top:12px"></div>
+    <p class="note">Tuần tính từ thứ Hai đến Chủ Nhật, tự cộng từ các ca đã lưu. Ca qua nửa đêm được chia cho hai ngày. Quy định là 28h trong bất kỳ 7 ngày liên tiếp nào, nên app kiểm tra thêm 7 ngày liên tiếp. Kỳ nghỉ dài của trường tính khác: tối đa 8h mỗi ngày.</p>
+  </section>
+
   <section class="card">
     <div class="top" style="margin-bottom:10px;flex-wrap:nowrap;align-items:center"><button class="ghost" id="prevP" aria-label="Kỳ trước">◀</button><h2 id="perTitle" style="margin:0;text-align:center">Kỳ này</h2><button class="ghost" id="nextP" aria-label="Kỳ sau">▶</button></div>
     <div class="kv" id="perKv"></div>
@@ -263,7 +285,7 @@ input { font-size: 16px; }
   const DEF = { base: 1105, a: 310, b: 120, ot: 25, night: 310, target: 1500000, adjust: 0 };
   let entries = {}, periods = {}, settings = {};
   let shift = 'chieu', dirty = false;
-  let yearSel = null, viewKey = null, navKeys = [], editId = null, orig = {}, savedId = null;
+  let yearSel = null, viewKey = null, navKeys = [], editId = null, orig = {}, savedId = null, weekSel = null;
   let savedAt = null, broken = false;
   const $ = (id) => document.getElementById(id);
 
@@ -358,6 +380,49 @@ input { font-size: 16px; }
   }
 
   /* ---------- computing ---------- */
+  /* ---------- weeks: Mon–Sun, plus any 7 days in a row ---------- */
+  const LIM = 28 * 60, WD = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+  const addD = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const monday = (d) => addD(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  const cls = (m) => m > LIM ? 'over' : m >= 24 * 60 ? 'near' : '';
+  function dayMinutes() {
+    const o = {}, add = (d, m) => { if (m) o[d] = (o[d] || 0) + m; };
+    Object.values(entries).forEach((e) => {
+      const s = toMin(e.start), en = toMin(e.end);
+      if (en > s) { add(e.date, e.min); return; }
+      const first = Math.round(e.min * (1440 - s) / (1440 - s + en));
+      add(e.date, first); add(addD(e.date, 1), e.min - first);
+    });
+    return o;
+  }
+  const sum7 = (o, start) => { let s = 0; for (let i = 0; i < 7; i++) s += o[addD(start, i)] || 0; return s; };
+  function renderWeek() {
+    const o = dayMinutes(), today = jstToday(), cur = monday(today), ds = Object.keys(o).sort();
+    let first = ds.length ? monday(ds[0]) : cur, last = ds.length ? monday(ds[ds.length - 1]) : cur;
+    if (first > cur) first = cur; if (last < cur) last = cur;
+    if (!weekSel || weekSel < first || weekSel > last) weekSel = null;
+    const w = weekSel || cur, m = sum7(o, w), isCur = w === cur;
+    // windows ending inside a week, so each one is reported once
+    const peak = (k) => { let b = { m: 0 }; for (let i = -6; i <= 0; i++) { const s = addD(k, i), v = sum7(o, s); if (v >= b.m) b = { m: v, s }; } return b; };
+    $('wkTitle').textContent = (isCur ? 'Tuần này' : 'Tuần') + ' · ' + dmy(w) + ' → ' + dmy(addD(w, 6));
+    $('prevW').disabled = w <= first; $('nextW').disabled = w >= last;
+    let room = 0; for (let i = -6; i <= 0; i++) room = Math.max(room, sum7(o, addD(today, i)));
+    const days = WD.filter((x, i) => o[addD(w, i)]).length, left = LIM - room;
+    $('wkKv').innerHTML = '<div><div class="l">Đã làm</div><div class="v num ' + (m > LIM ? 'bad' : '') + '">' + hmJa(m) + '</div></div>' +
+      (isCur ? '<div><div class="l">Hôm nay còn làm được</div><div class="v num ' + (left > 0 ? 'ok' : 'bad') + '">' + hmJa(Math.max(0, left)) + '</div></div>'
+        : '<div><div class="l">Số ngày làm</div><div class="v num">' + days + ' ngày</div></div>');
+    $('wkBar').innerHTML = '<i class="' + cls(m) + '" style="width:' + Math.min(100, m / LIM * 100) + '%"></i>';
+    $('wkDays').innerHTML = WD.map((x, i) => { const d = addD(w, i), v = o[d] || 0; return '<div class="' + (v ? 'has' : '') + (d === today ? ' today' : '') + '">' + x + '<b>' + (v ? hm(v) : '–') + '</b></div>'; }).join('');
+    const pk = peak(w), span = pk.s ? hmJa(pk.m) + ' (' + dmy(pk.s) + '–' + dmy(addD(pk.s, 6)) + ')' : '';
+    const msg = $('wkMsg'); msg.className = 'wkmsg ' + (m > LIM || pk.m > LIM ? 'bad' : '');
+    msg.textContent = m > LIM ? 'Tuần này vượt 28h: thừa ' + hmJa(m - LIM) + '.' + (pk.m > m ? ' 7 ngày liên tiếp cao nhất: ' + span + '.' : '')
+      : pk.m > LIM ? 'Tuần chưa quá 28h, nhưng 7 ngày liên tiếp đã vượt: ' + span + '.'
+      : 'Dưới 28h.' + (pk.m > m ? ' 7 ngày liên tiếp cao nhất: ' + span + '.' : '');
+    const rows = []; for (let k = last; k >= first; k = addD(k, -7)) rows.push(k);
+    $('wkList').innerHTML = rows.map((k) => { const v = sum7(o, k), hot = v > LIM || peak(k).m > LIM;
+      return '<button class="wkrow" data-w="' + k + '" aria-pressed="' + (k === w) + '"><span class="num">' + dmy(k) + '–' + dmy(addD(k, 6)) + '</span><span class="mini"><i class="' + cls(v) + '" style="width:' + Math.min(100, v / LIM * 100) + '%"></i></span><span class="num ' + (hot ? 'bad' : '') + '">' + hmJa(v) + (hot ? ' ⚠' : '') + '</span></button>'; }).join('');
+  }
+
   function model() {
     const c = S(), today = jstToday(), cur = periodKey(today);
     const keys = new Set(Object.keys(periods)); keys.add(cur);
@@ -422,6 +487,8 @@ input { font-size: 16px; }
       $('pInc').value = typeof p.meta.income === 'number' ? p.meta.income : '';
       $('pAllow').value = p.meta.allowance || '';
     }
+
+    renderWeek();
 
     // history
     const hist = Object.values(m.per).filter((x) => x.key.startsWith(m.yr + '-') && (x.locked || x.list.length)).sort((a, b) => a.key < b.key ? -1 : 1);
@@ -507,7 +574,7 @@ input { font-size: 16px; }
     const en = collect();
     if (!en || !en.date) { toast('Chọn ngày, giờ vào và giờ ra'); return; }
     $('save').disabled = true;
-    try { const id = en.date + '_' + en.start.replace(':', ''); await put('entries', id, en); if (editId && editId !== id) await del('entries', editId); const was = !!editId; setEditing(null); savedId = id; viewKey = periodKey(en.date) === periodKey(jstToday()) ? null : periodKey(en.date); render(); toast((was ? 'Đã sửa ca ' : 'Đã lưu ca ') + dmy(en.date) + ' · ' + yen(pay(en))); dirty = false; $('fH').value = ''; $('fOt').value = ''; if (was) { clearForm(); const r = document.querySelector('.item.saved'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'center' }); } savedId = null; }
+    try { const id = en.date + '_' + en.start.replace(':', ''); await put('entries', id, en); if (editId && editId !== id) await del('entries', editId); const was = !!editId; weekSel = monday(en.date); setEditing(null); savedId = id; viewKey = periodKey(en.date) === periodKey(jstToday()) ? null : periodKey(en.date); render(); toast((was ? 'Đã sửa ca ' : 'Đã lưu ca ') + dmy(en.date) + ' · tuần đó ' + hmJa(sum7(dayMinutes(), monday(en.date)))); dirty = false; $('fH').value = ''; $('fOt').value = ''; if (was) { clearForm(); const r = document.querySelector('.item.saved'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'center' }); } savedId = null; }
     catch (e) { toast('Không lưu được trên máy này.'); }
     $('save').disabled = false;
   });
@@ -534,6 +601,10 @@ input { font-size: 16px; }
   });
 
   const stepP = (d) => { const i = navKeys.indexOf(viewKey || periodKey(jstToday())); const k = navKeys[i + d]; if (k) { viewKey = k; render(); } };
+  const stepW = (n) => { weekSel = addD(weekSel || monday(jstToday()), 7 * n); renderWeek(); };
+  $('prevW').addEventListener('click', () => stepW(-1));
+  $('nextW').addEventListener('click', () => stepW(1));
+  $('wkList').addEventListener('click', (ev) => { const b = ev.target.closest('[data-w]'); if (b) { weekSel = b.dataset.w; renderWeek(); $('wkTitle').scrollIntoView({ behavior: 'smooth', block: 'center' }); } });
   $('prevP').addEventListener('click', () => stepP(-1));
   $('nextP').addEventListener('click', () => stepP(1));
   $('backCur').addEventListener('click', () => { viewKey = null; render(); });
