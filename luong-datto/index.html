@@ -126,6 +126,29 @@ textarea { font: inherit; font-size: 16px; color: var(--ink); background: var(--
 input { font-size: 16px; }
 #logCard > .row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #logCard > .row label:first-child { grid-column: 1 / -1; }
+/* Chế độ sửa */
+#logCard { scroll-margin-top: 12px; }
+#logCard.editing { border-color: var(--warn); animation: editPulse 1.8s ease-in-out infinite; }
+.editbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--sang-bg); color: var(--ink); border-radius: 8px; padding: 8px 8px 8px 12px; margin-bottom: 12px; animation: editIn .3s ease-out; }
+.editbar b { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.editbar button { padding: 8px 14px; font-size: 14px; flex: none; background: var(--surface); }
+.pen { flex: none; color: var(--warn); animation: pen 1s ease-in-out infinite; }
+#logCard.editing #save { background: var(--warn); color: var(--bg); }
+#logCard input { transition: border-color .2s, background-color .2s; }
+#logCard input.changed { border-color: var(--warn); background: var(--sang-bg); }
+#logCard input.bump, #pvPay.bump { animation: bump .45s ease-out; }
+.item.is-editing { background: var(--sang-bg); box-shadow: 0 0 0 6px var(--sang-bg); border-radius: 4px; }
+.item.saved { animation: savedRow 2.4s ease-out; }
+#pvPay { display: inline-block; }
+@keyframes editPulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--warn) 32%, transparent); } }
+@keyframes editIn { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes pen { 0%, 100% { transform: rotate(0); } 50% { transform: rotate(-16deg) translate(2px, 1px); } }
+@keyframes bump { 40% { transform: scale(1.05); } }
+@keyframes savedRow { 0%, 45% { background: var(--chieu-bg); box-shadow: 0 0 0 6px var(--chieu-bg); } 100% { background: transparent; box-shadow: 0 0 0 6px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  #logCard.editing, .editbar, .pen, #logCard input.bump, #pvPay.bump, .item.saved { animation: none; }
+  #logCard.editing { box-shadow: 0 0 0 3px var(--warn); }
+}
 </style>
 </head>
 <body>
@@ -148,7 +171,8 @@ input { font-size: 16px; }
   </section>
 
   <section class="card" id="logCard">
-    <h2>Ghi ca vừa làm</h2>
+    <h2 id="logTitle">Ghi ca vừa làm</h2>
+    <div class="editbar" id="editBar" hidden><b><svg class="pen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span id="editText" role="status"></span></b><button class="ghost" id="editCancel">Hủy</button></div>
     <div class="shifts" role="group" aria-label="Chọn ca">
       <button class="shift khuya2" data-s="khuya2" aria-pressed="false">Sáng sớm<small>1–6h · +310円</small></button>
       <button class="shift sang" data-s="sang" aria-pressed="false">Sáng<small>6–9h · +310円</small></button>
@@ -239,7 +263,7 @@ input { font-size: 16px; }
   const DEF = { base: 1105, a: 310, b: 120, ot: 25, night: 310, target: 1500000, adjust: 0 };
   let entries = {}, periods = {}, settings = {};
   let shift = 'chieu', dirty = false;
-  let yearSel = null, viewKey = null, navKeys = [], editId = null;
+  let yearSel = null, viewKey = null, navKeys = [], editId = null, orig = {}, savedId = null;
   let savedAt = null, broken = false;
   const $ = (id) => document.getElementById(id);
 
@@ -391,7 +415,7 @@ input { font-size: 16px; }
     navKeys = Object.keys(m.per).sort(); const ix = navKeys.indexOf(vk);
     $('prevP').disabled = ix <= 0; $('nextP').disabled = ix >= navKeys.length - 1;
     $('entries').innerHTML = p.list.length ? p.list.slice().reverse().map((e) =>
-      '<div class="item"><div class="num">' + dmy(e.date) + '</div><div><span class="chip ' + e.shift + '">' + (lab[e.shift] || e.shift) + '</span> <span class="muted num">' + (e.start || '') + '–' + (e.end || '') + ' · ' + hmJa(e.min) + '</span>' +
+      '<div class="item' + (e._id === editId ? ' is-editing' : '') + (e._id === savedId ? ' saved' : '') + '" data-id="' + e._id + '"><div class="num">' + dmy(e.date) + '</div><div><span class="chip ' + e.shift + '">' + (lab[e.shift] || e.shift) + '</span> <span class="muted num">' + (e.start || '') + '–' + (e.end || '') + ' · ' + hmJa(e.min) + '</span>' +
       '<div class="acts"><button class="ghost" data-edit="' + e._id + '">Sửa</button><button class="ghost" data-del="' + e._id + '">Xóa</button></div></div><div class="right num"><b>' + yen(pay(e)) + '</b></div></div>'
     ).join('') : '<p class="muted" style="margin:0">' + (p.locked ? 'Kỳ này chỉ có tổng theo phiếu lương, chưa nhập từng ca.' : 'Chưa có ca nào trong kỳ này. Chọn ca ở trên và bấm Lưu ca.') + '</p>';
     if (document.activeElement !== $('pInc') && document.activeElement !== $('pAllow')) {
@@ -426,7 +450,7 @@ input { font-size: 16px; }
   function setShift(s, applyTimes) {
     shift = s;
     document.querySelectorAll('.shift').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === s)));
-    if (applyTimes) { $('fStart').value = PRESET[s][0]; $('fEnd').value = PRESET[s][1]; dirty = false; $('fH').value = ''; }
+    if (applyTimes) { $('fStart').value = PRESET[s][0]; $('fEnd').value = PRESET[s][1]; dirty = false; $('fH').value = ''; markChanged(); }
     preview();
   }
   function preview() {
@@ -445,25 +469,45 @@ input { font-size: 16px; }
     const min = v('fH', r.min);
     return { date: $('fDate').value, shift, start: $('fStart').value, end: $('fEnd').value, min, a: dirty ? v('fA', 0) : r.a, b: dirty ? v('fB', 0) : r.b, n: dirty ? v('fN', 0) : r.n, ot: v('fOt', 0) };
   }
+  const WATCHED = ['fDate', 'fStart', 'fEnd'];
+  const LAB = { khuya2: 'Sáng sớm', sang: 'Sáng', trua: 'Trưa', chieusom: 'Chiều sớm', chieu: 'Chiều', khuya1: 'Khuya', khuya: 'Khuya' };
+  function bump(el) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+  function markChanged() { WATCHED.forEach((id) => { const on = !!editId && $(id).value !== orig[id]; if (on && !$(id).classList.contains('changed')) bump($(id)); $(id).classList.toggle('changed', on); }); }
+  function setEditing(e) {
+    editId = e ? e._id : null;
+    $('logCard').classList.toggle('editing', !!e); $('editBar').hidden = !e;
+    $('logTitle').textContent = e ? 'Sửa ca' : 'Ghi ca vừa làm';
+    $('save').textContent = e ? 'Lưu thay đổi' : 'Lưu ca';
+    if (e) $('editText').textContent = 'Đang sửa ca ' + LAB[e.shift] + ' ' + dmy(e.date);
+    document.querySelectorAll('.item').forEach((r) => r.classList.toggle('is-editing', !!e && r.dataset.id === e._id));
+    markChanged();
+  }
+  function clearForm() {
+    ['fA', 'fB', 'fN', 'fOt', 'fH'].forEach((id) => { $(id).value = ''; });
+    $('fDate').value = jstToday(); setShift('chieu', true); setEditing(null);
+  }
   function loadEntry(e) {
-    editId = e._id || null;
     $('fDate').value = e.date; setShift(e.shift, false);
     $('fStart').value = e.start || ''; $('fEnd').value = e.end || '';
     dirty = true;
     $('fA').value = e.a ? hm(e.a) : ''; $('fB').value = e.b ? hm(e.b) : ''; $('fN').value = e.n ? hm(e.n) : ''; $('fOt').value = e.ot ? hm(e.ot) : '';
     $('fH').value = hm(e.min);
+    WATCHED.forEach((id) => { orig[id] = $(id).value; });
+    setEditing(e);
     preview(); $('logCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   document.querySelectorAll('.shift').forEach((b) => b.addEventListener('click', () => setShift(b.dataset.s, true)));
-  ['fStart', 'fEnd'].forEach((id) => $(id).addEventListener('input', () => { dirty = false; $('fH').value = ''; preview(); }));
+  ['fStart', 'fEnd'].forEach((id) => $(id).addEventListener('input', () => { dirty = false; $('fH').value = ''; markChanged(); preview(); if (editId) bump($('pvPay')); }));
+  $('fDate').addEventListener('input', markChanged);
+  $('editCancel').addEventListener('click', () => { clearForm(); toast('Đã hủy, ca giữ nguyên'); });
   ['fA', 'fB', 'fN'].forEach((id) => $(id).addEventListener('input', () => { dirty = true; preview(); }));
   ['fOt', 'fH'].forEach((id) => $(id).addEventListener('input', preview));
   $('save').addEventListener('click', async () => {
     const en = collect();
     if (!en || !en.date) { toast('Chọn ngày, giờ vào và giờ ra'); return; }
     $('save').disabled = true;
-    try { const id = en.date + '_' + en.start.replace(':', ''); await put('entries', id, en); if (editId && editId !== id) await del('entries', editId); editId = null; viewKey = periodKey(en.date) === periodKey(jstToday()) ? null : periodKey(en.date); render(); toast('Đã lưu ca ' + dmy(en.date) + ' · ' + yen(pay(en))); dirty = false; $('fH').value = ''; $('fOt').value = ''; }
+    try { const id = en.date + '_' + en.start.replace(':', ''); await put('entries', id, en); if (editId && editId !== id) await del('entries', editId); const was = !!editId; setEditing(null); savedId = id; viewKey = periodKey(en.date) === periodKey(jstToday()) ? null : periodKey(en.date); render(); toast((was ? 'Đã sửa ca ' : 'Đã lưu ca ') + dmy(en.date) + ' · ' + yen(pay(en))); dirty = false; $('fH').value = ''; $('fOt').value = ''; if (was) { clearForm(); const r = document.querySelector('.item.saved'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'center' }); } savedId = null; }
     catch (e) { toast('Không lưu được trên máy này.'); }
     $('save').disabled = false;
   });
@@ -471,7 +515,7 @@ input { font-size: 16px; }
     const b = ev.target.closest('button'); if (!b) return;
     if (b.dataset.edit) loadEntry(entries[b.dataset.edit]);
     if (b.dataset.del) {
-      if (b.dataset.armed) { try { await del('entries', b.dataset.del); toast('Đã xóa'); } catch (e) { toast('Không xóa được'); } }
+      if (b.dataset.armed) { try { const own = editId === b.dataset.del; await del('entries', b.dataset.del); if (own) clearForm(); toast('Đã xóa'); } catch (e) { toast('Không xóa được'); } }
       else { b.dataset.armed = '1'; b.textContent = 'Xóa thật?'; setTimeout(() => { b.dataset.armed = ''; b.textContent = 'Xóa'; }, 3000); }
     }
   });
