@@ -143,6 +143,14 @@ input { font-size: 16px; }
 i.near { background: var(--warn) !important; } i.over { background: var(--bad) !important; }
 .wkrow { appearance: none; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); color: inherit; font: inherit; text-align: left; cursor: pointer; display: grid; grid-template-columns: 100px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 11px 0; }
 .wkrow[aria-pressed="true"] { font-weight: 600; }
+.wkper { border-top: 1px solid var(--line); }
+.wkper summary { display: flex; justify-content: space-between; gap: 10px; padding: 12px 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.wkper summary::before { content: "▸"; color: var(--muted); } .wkper[open] summary::before { content: "▾"; }
+.wkper summary::-webkit-details-marker { display: none; }
+.wkper summary span:first-of-type { flex: 1; }
+.wkrow small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.days div.cut { border-left: 3px solid var(--warn); }
+.wkcut { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .wkmsg { margin: 10px 0 0; padding: 9px 12px; border-radius: 8px; background: var(--bg); font-size: 13px; }
 /* Chế độ sửa */
 #logCard { scroll-margin-top: 12px; }
@@ -224,6 +232,7 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
     <div class="kv" id="wkKv"></div>
     <div class="wkbar" id="wkBar"></div>
     <div class="days num" id="wkDays"></div>
+    <p class="wkcut num" id="wkCut" hidden></p>
     <p class="wkmsg" id="wkMsg"></p>
     <div id="wkList" style="margin-top:12px"></div>
     <details style="margin-top:10px">
@@ -236,7 +245,7 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
       <button class="ghost" id="vAdd" style="padding:10px 14px">Thêm kỳ nghỉ</button>
       <p class="note">Ngày có sẵn lấy từ học tắc IPU 2026 (điều 8). Trường có thể đổi ngày, nếu khác thì xóa và thêm lại.</p>
     </details>
-    <p class="note">Tuần tính từ thứ Hai đến Chủ Nhật. Ca qua nửa đêm được chia cho hai ngày.<br>Ngày học: tối đa 28h trong bất kỳ 7 ngày liên tiếp nào.<br>Kỳ nghỉ dài: tối đa 8h mỗi ngày, 40h mỗi tuần.</p>
+    <p class="note">Danh sách tuần chia theo kỳ lương 16 → 15. Tuần có ngày 16 được cắt làm hai phần, nhưng giới hạn giờ vẫn xét trọn tuần thứ Hai đến Chủ Nhật. Ca qua nửa đêm được chia cho hai ngày.<br>Ngày học: tối đa 28h trong bất kỳ 7 ngày liên tiếp nào.<br>Kỳ nghỉ dài: tối đa 8h mỗi ngày, 40h mỗi tuần.</p>
   </section>
 
   <section class="card">
@@ -406,9 +415,10 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
   const VAC = [{ s: '2026-12-26', e: '2027-01-05' }, { s: '2027-02-15', e: '2027-03-31' }, { s: '2027-08-04', e: '2027-09-23' }];
   const vacs = () => Array.isArray(settings.vac) ? settings.vac : VAC;
   const isVac = (d) => vacs().some((v) => d >= v.s && d <= v.e);
-  function dayMinutes() {
+  function dayMinutes(per) {
     const o = {}, add = (d, m) => { if (m) o[d] = (o[d] || 0) + m; };
     Object.values(entries).forEach((e) => {
+      if (per && periodKey(e.date) !== per) return;
       const s = toMin(e.start), en = toMin(e.end);
       if (en > s) { add(e.date, e.min); return; }
       const first = Math.round(e.min * (1440 - s) / (1440 - s + en));
@@ -451,11 +461,27 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
       (isCur ? '<div><div class="l">Hôm nay còn làm được</div><div class="v num ' + (left > 0 ? 'ok' : 'bad') + '">' + hmJa(Math.max(0, left)) + '</div></div>'
         : '<div><div class="l">Số ngày làm</div><div class="v num">' + days + ' ngày</div></div>');
     $('wkBar').innerHTML = '<i class="' + I.lv + '" style="width:' + Math.min(100, m / I.lim * 100) + '%"></i>';
-    $('wkDays').innerHTML = WD.map((x, i) => { const d = addD(w, i), v = o[d] || 0, vac = isVac(d); return '<div class="' + (v ? 'has' : '') + (vac ? ' vac' : '') + (vac && v > DAY ? ' long' : '') + (d === today ? ' today' : '') + '">' + x + '<b>' + (v ? hm(v) : '–') + '</b></div>'; }).join('');
+    $('wkDays').innerHTML = WD.map((x, i) => { const d = addD(w, i), v = o[d] || 0, vac = isVac(d); return '<div class="' + (v ? 'has' : '') + (vac ? ' vac' : '') + (vac && v > DAY ? ' long' : '') + (d === today ? ' today' : '') + (i && d.slice(8) === '16' ? ' cut' : '') + '">' + x + '<b>' + (v ? hm(v) : '–') + '</b></div>'; }).join('');
     $('wkMsg').className = 'wkmsg ' + (I.bad ? 'bad' : I.warn ? 'warnmsg' : ''); $('wkMsg').textContent = I.msg;
-    const rows = []; for (let k = last; k >= first; k = addD(k, -7)) rows.push(k);
-    $('wkList').innerHTML = rows.map((k) => { const r = weekInfo(o, k);
-      return '<button class="wkrow" data-w="' + k + '" aria-pressed="' + (k === w) + '"><span class="num">' + dmy(k) + '–' + dmy(addD(k, 6)) + '</span><span class="mini"><i class="' + r.lv + '" style="width:' + Math.min(100, r.m / r.lim * 100) + '%"></i></span><span class="num ' + (r.bad ? 'bad' : '') + '">' + hmJa(r.m) + (r.bad ? ' ⚠' : '') + '</span></button>'; }).join('');
+    // pay periods turn over on the 16th, so a week holding that day is listed under both
+    const pName = (k) => tLabel(k) + '/' + k.slice(0, 4), pA = periodKey(w), pB = periodKey(addD(w, 6));
+    $('wkCut').hidden = pA === pB;
+    if (pA !== pB) $('wkCut').textContent = 'Đến 15/' + pA.slice(5) + ' thuộc kỳ ' + pName(pA) + ': ' + hmJa(sum7(dayMinutes(pA), w)) + ' · Từ 16/' + pA.slice(5) + ' thuộc kỳ ' + pName(pB) + ': ' + hmJa(sum7(dayMinutes(pB), w));
+    const was = {}; document.querySelectorAll('.wkper').forEach((d) => { was[d.dataset.p] = d.open; });
+    const pers = []; for (let k = last; k >= first; k = addD(k, -7)) [periodKey(addD(k, 6)), periodKey(k)].forEach((q) => { if (!pers.includes(q)) pers.push(q); });
+    const curP = periodKey(today);
+    $('wkList').innerHTML = pers.map((q, n) => {
+      const R = periodRange(q), po = dayMinutes(q); let tot = 0, h = '';
+      for (let k = last; k >= first; k = addD(k, -7)) {
+        const e = addD(k, 6); if (e < R.start || k > R.end) continue;
+        const v = sum7(po, k), r = weekInfo(o, k), part = k < R.start || e > R.end; tot += v;
+        if (part && !v && !r.m) continue;
+        h += '<button class="wkrow" data-w="' + k + '" aria-pressed="' + (k === w) + '"><span class="num">' + dmy(k < R.start ? R.start : k) + '–' + dmy(e > R.end ? R.end : e) + '</span><span class="mini"><i class="' + r.lv + '" style="width:' + Math.min(100, v / r.lim * 100) + '%"></i></span><span class="num right ' + (r.bad ? 'bad' : '') + '">' + hmJa(v) + (r.bad ? ' ⚠' : '') + (part ? '<small>trọn tuần ' + hmJa(r.m) + '</small>' : '') + '</span></button>';
+      }
+      if (!tot && q !== curP) return '';
+      const open = q in was ? was[q] || q === pA && weekSel : n < 2 || q === curP;
+      return '<details class="wkper" data-p="' + q + '"' + (open ? ' open' : '') + '><summary><span>Kỳ ' + pName(q) + ' <span class="muted num" style="font-weight:400">' + dmy(R.start) + '–' + dmy(R.end) + '</span></span><span class="num">' + hmJa(tot) + '</span></summary>' + h + '</details>';
+    }).join('');
     $('vacList').innerHTML = vacs().map((v, i) => '<div class="vacrow"><span class="num">' + dmy(v.s) + '/' + v.s.slice(0, 4) + ' – ' + dmy(v.e) + '/' + v.e.slice(0, 4) + '</span><button class="ghost" data-v="' + i + '">Xóa</button></div>').join('') || '<p class="muted" style="margin:0">Chưa có kỳ nghỉ nào.</p>';
   }
 
