@@ -131,6 +131,12 @@ input { font-size: 16px; }
 .days div { background: var(--bg); border-radius: 8px; padding: 6px 0; }
 .days div.has { background: var(--chieu-bg); }
 .days div.today { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.days div.vac { background: var(--som-bg); color: var(--som); }
+.days div.long { background: var(--bad); color: var(--surface); } .days div.long b { color: inherit; }
+.tag { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--som-bg); color: var(--som); }
+.vacrow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; }
+.vacrow button { padding: 8px 12px; }
+.warnmsg { color: var(--warn); }
 .days b { display: block; font-size: 13px; color: var(--ink); }
 .wkbar { height: 10px; background: var(--track); border-radius: 5px; overflow: hidden; margin-top: 10px; }
 .wkbar i, .wkrow .mini i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width .4s ease-out; }
@@ -220,7 +226,17 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
     <div class="days num" id="wkDays"></div>
     <p class="wkmsg" id="wkMsg"></p>
     <div id="wkList" style="margin-top:12px"></div>
-    <p class="note">Tuần tính từ thứ Hai đến Chủ Nhật, tự cộng từ các ca đã lưu. Ca qua nửa đêm được chia cho hai ngày. Quy định là 28h trong bất kỳ 7 ngày liên tiếp nào, nên app kiểm tra thêm 7 ngày liên tiếp. Kỳ nghỉ dài của trường tính khác: tối đa 8h mỗi ngày.</p>
+    <details style="margin-top:10px">
+      <summary>Kỳ nghỉ dài của trường</summary>
+      <div id="vacList"></div>
+      <div class="row" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px">
+        <label>Từ ngày<input type="date" id="vS"></label>
+        <label>Đến hết ngày<input type="date" id="vE"></label>
+      </div>
+      <button class="ghost" id="vAdd" style="padding:10px 14px">Thêm kỳ nghỉ</button>
+      <p class="note">Ngày có sẵn lấy từ học tắc IPU 2026 (điều 8). Trường có thể đổi ngày, nếu khác thì xóa và thêm lại.</p>
+    </details>
+    <p class="note">Tuần tính từ thứ Hai đến Chủ Nhật. Ca qua nửa đêm được chia cho hai ngày.<br>Ngày học: tối đa 28h trong bất kỳ 7 ngày liên tiếp nào.<br>Kỳ nghỉ dài: tối đa 8h mỗi ngày, 40h mỗi tuần.</p>
   </section>
 
   <section class="card">
@@ -364,6 +380,8 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
       n.periods[key] = o;
     }
     Object.keys(DEF).forEach((f) => { const v = isObj(j.settings) ? j.settings[f] : null; if (typeof v === 'number' && isFinite(v)) n.settings[f] = v; });
+    const okD = (d) => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d));
+    if (isObj(j.settings) && Array.isArray(j.settings.vac)) n.settings.vac = j.settings.vac.filter((v) => isObj(v) && okD(v.s) && okD(v.e) && v.s <= v.e).map((v) => ({ s: v.s, e: v.e }));
     try { lsSave(n); } catch (e) { toast('Máy không cho lưu dữ liệu, chưa nhập gì'); return; }
     viewKey = null; $('bkText').value = ''; render(); toast('Đã nhập ' + k + ' ca');
   }
@@ -384,7 +402,10 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
   const LIM = 28 * 60, WD = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
   const addD = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
   const monday = (d) => addD(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7));
-  const cls = (m) => m > LIM ? 'over' : m >= 24 * 60 ? 'near' : '';
+  const DAY = 480, LIMV = 2400;
+  const VAC = [{ s: '2026-12-26', e: '2027-01-05' }, { s: '2027-02-15', e: '2027-03-31' }, { s: '2027-08-04', e: '2027-09-23' }];
+  const vacs = () => Array.isArray(settings.vac) ? settings.vac : VAC;
+  const isVac = (d) => vacs().some((v) => d >= v.s && d <= v.e);
   function dayMinutes() {
     const o = {}, add = (d, m) => { if (m) o[d] = (o[d] || 0) + m; };
     Object.values(entries).forEach((e) => {
@@ -396,31 +417,46 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
     return o;
   }
   const sum7 = (o, start) => { let s = 0; for (let i = 0; i < 7; i++) s += o[addD(start, i)] || 0; return s; };
+  const term7 = (o, start) => { let s = 0; for (let i = 0; i < 7; i++) { const d = addD(start, i); if (!isVac(d)) s += o[d] || 0; } return s; };
+  // One verdict per week: 28h counts school days only, 8h/day and 40h/week apply in long vacations.
+  function weekInfo(o, w) {
+    const ds = WD.map((x, i) => addD(w, i)), nv = ds.filter(isVac).length, m = sum7(o, w), full = nv === 7;
+    let pk = { m: 0 }; for (let i = -6; i <= 0; i++) { const s = addD(w, i), v = term7(o, s); if (v > 0 && v >= pk.m) pk = { m: v, s }; }
+    const span = pk.s ? hmJa(pk.m) + ' (' + dmy(pk.s) + '–' + dmy(addD(pk.s, 6)) + ')' : '';
+    const long = ds.filter((d) => isVac(d) && (o[d] || 0) > DAY), bad = [], warn = [];
+    if (pk.m > LIM) bad.push('Quá 28h trong 7 ngày liên tiếp (chỉ tính ngày học): ' + span + '.');
+    if (long.length) bad.push('Quá 8h một ngày: ' + long.map((d) => dmy(d) + ' (' + hmJa(o[d]) + ')').join(', ') + '.');
+    if (nv && m > LIMV) bad.push('Quá 40h một tuần: thừa ' + hmJa(m - LIMV) + '.');
+    if (nv && !full && m > LIM && !bad.length) warn.push('Tuần này có cả ngày học và ngày nghỉ, tổng đã quá 28h. Hỏi trường cho chắc.');
+    const lim = full ? LIMV : LIM;
+    const lv = bad.length ? 'over' : warn.length || m >= lim - 240 ? 'near' : '';
+    const ok = full ? 'Kỳ nghỉ dài: chưa quá 40h và không ngày nào quá 8h.' : 'Chưa quá 28h.' + (pk.m > m ? ' 7 ngày liên tiếp cao nhất: ' + span + '.' : '');
+    return { m, nv, full, lim, lv, bad: bad.length > 0, warn: warn.length > 0, msg: bad.concat(warn).join(' ') || ok };
+  }
+  function roomToday(o, today) {
+    if (isVac(today)) return Math.min(DAY - (o[today] || 0), LIMV - sum7(o, monday(today)));
+    let r = 0; for (let i = -6; i <= 0; i++) r = Math.max(r, term7(o, addD(today, i)));
+    return LIM - r;
+  }
   function renderWeek() {
     const o = dayMinutes(), today = jstToday(), cur = monday(today), ds = Object.keys(o).sort();
     let first = ds.length ? monday(ds[0]) : cur, last = ds.length ? monday(ds[ds.length - 1]) : cur;
     if (first > cur) first = cur; if (last < cur) last = cur;
     if (!weekSel || weekSel < first || weekSel > last) weekSel = null;
-    const w = weekSel || cur, m = sum7(o, w), isCur = w === cur;
-    // windows ending inside a week, so each one is reported once
-    const peak = (k) => { let b = { m: 0 }; for (let i = -6; i <= 0; i++) { const s = addD(k, i), v = sum7(o, s); if (v >= b.m) b = { m: v, s }; } return b; };
+    const w = weekSel || cur, isCur = w === cur, I = weekInfo(o, w), m = I.m;
     $('wkTitle').textContent = (isCur ? 'Tuần này' : 'Tuần') + ' · ' + dmy(w) + ' → ' + dmy(addD(w, 6));
     $('prevW').disabled = w <= first; $('nextW').disabled = w >= last;
-    let room = 0; for (let i = -6; i <= 0; i++) room = Math.max(room, sum7(o, addD(today, i)));
-    const days = WD.filter((x, i) => o[addD(w, i)]).length, left = LIM - room;
-    $('wkKv').innerHTML = '<div><div class="l">Đã làm</div><div class="v num ' + (m > LIM ? 'bad' : '') + '">' + hmJa(m) + '</div></div>' +
+    const days = WD.filter((x, i) => o[addD(w, i)]).length, left = isCur ? roomToday(o, today) : 0;
+    $('wkKv').innerHTML = '<div><div class="l">Đã làm / ' + I.lim / 60 + 'h' + (I.nv ? ' <span class="tag">' + (I.full ? 'nghỉ dài' : 'nghỉ ' + I.nv + ' ngày') + '</span>' : '') + '</div><div class="v num ' + (I.bad ? 'bad' : '') + '">' + hmJa(m) + '</div></div>' +
       (isCur ? '<div><div class="l">Hôm nay còn làm được</div><div class="v num ' + (left > 0 ? 'ok' : 'bad') + '">' + hmJa(Math.max(0, left)) + '</div></div>'
         : '<div><div class="l">Số ngày làm</div><div class="v num">' + days + ' ngày</div></div>');
-    $('wkBar').innerHTML = '<i class="' + cls(m) + '" style="width:' + Math.min(100, m / LIM * 100) + '%"></i>';
-    $('wkDays').innerHTML = WD.map((x, i) => { const d = addD(w, i), v = o[d] || 0; return '<div class="' + (v ? 'has' : '') + (d === today ? ' today' : '') + '">' + x + '<b>' + (v ? hm(v) : '–') + '</b></div>'; }).join('');
-    const pk = peak(w), span = pk.s ? hmJa(pk.m) + ' (' + dmy(pk.s) + '–' + dmy(addD(pk.s, 6)) + ')' : '';
-    const msg = $('wkMsg'); msg.className = 'wkmsg ' + (m > LIM || pk.m > LIM ? 'bad' : '');
-    msg.textContent = m > LIM ? 'Tuần này vượt 28h: thừa ' + hmJa(m - LIM) + '.' + (pk.m > m ? ' 7 ngày liên tiếp cao nhất: ' + span + '.' : '')
-      : pk.m > LIM ? 'Tuần chưa quá 28h, nhưng 7 ngày liên tiếp đã vượt: ' + span + '.'
-      : 'Dưới 28h.' + (pk.m > m ? ' 7 ngày liên tiếp cao nhất: ' + span + '.' : '');
+    $('wkBar').innerHTML = '<i class="' + I.lv + '" style="width:' + Math.min(100, m / I.lim * 100) + '%"></i>';
+    $('wkDays').innerHTML = WD.map((x, i) => { const d = addD(w, i), v = o[d] || 0, vac = isVac(d); return '<div class="' + (v ? 'has' : '') + (vac ? ' vac' : '') + (vac && v > DAY ? ' long' : '') + (d === today ? ' today' : '') + '">' + x + '<b>' + (v ? hm(v) : '–') + '</b></div>'; }).join('');
+    $('wkMsg').className = 'wkmsg ' + (I.bad ? 'bad' : I.warn ? 'warnmsg' : ''); $('wkMsg').textContent = I.msg;
     const rows = []; for (let k = last; k >= first; k = addD(k, -7)) rows.push(k);
-    $('wkList').innerHTML = rows.map((k) => { const v = sum7(o, k), hot = v > LIM || peak(k).m > LIM;
-      return '<button class="wkrow" data-w="' + k + '" aria-pressed="' + (k === w) + '"><span class="num">' + dmy(k) + '–' + dmy(addD(k, 6)) + '</span><span class="mini"><i class="' + cls(v) + '" style="width:' + Math.min(100, v / LIM * 100) + '%"></i></span><span class="num ' + (hot ? 'bad' : '') + '">' + hmJa(v) + (hot ? ' ⚠' : '') + '</span></button>'; }).join('');
+    $('wkList').innerHTML = rows.map((k) => { const r = weekInfo(o, k);
+      return '<button class="wkrow" data-w="' + k + '" aria-pressed="' + (k === w) + '"><span class="num">' + dmy(k) + '–' + dmy(addD(k, 6)) + '</span><span class="mini"><i class="' + r.lv + '" style="width:' + Math.min(100, r.m / r.lim * 100) + '%"></i></span><span class="num ' + (r.bad ? 'bad' : '') + '">' + hmJa(r.m) + (r.bad ? ' ⚠' : '') + '</span></button>'; }).join('');
+    $('vacList').innerHTML = vacs().map((v, i) => '<div class="vacrow"><span class="num">' + dmy(v.s) + '/' + v.s.slice(0, 4) + ' – ' + dmy(v.e) + '/' + v.e.slice(0, 4) + '</span><button class="ghost" data-v="' + i + '">Xóa</button></div>').join('') || '<p class="muted" style="margin:0">Chưa có kỳ nghỉ nào.</p>';
   }
 
   function model() {
@@ -597,6 +633,7 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
   $('sSave').addEventListener('click', async () => {
     const n = (id, d) => { const x = +String($(id).value).replace(/[, ]/g, ''); return isNaN(x) ? d : x; };
     const o = { base: n('sBase', DEF.base), a: n('sA', DEF.a), b: n('sB', DEF.b), ot: n('sOt', DEF.ot), night: n('sNight', DEF.night), target: n('sTarget', DEF.target), adjust: n('sAdj', 0) };
+    if (settings.vac) o.vac = settings.vac;
     try { await put('settings', 'main', o); toast('Đã lưu mức lương'); } catch (e) { toast('Không lưu được'); }
   });
 
@@ -605,6 +642,13 @@ i.near { background: var(--warn) !important; } i.over { background: var(--bad) !
   $('prevW').addEventListener('click', () => stepW(-1));
   $('nextW').addEventListener('click', () => stepW(1));
   $('wkList').addEventListener('click', (ev) => { const b = ev.target.closest('[data-w]'); if (b) { weekSel = b.dataset.w; renderWeek(); $('wkTitle').scrollIntoView({ behavior: 'smooth', block: 'center' }); } });
+  const saveVac = async (list, msg) => { try { await put('settings', 'main', Object.assign({}, settings, { vac: list.slice().sort((a, b) => a.s < b.s ? -1 : 1) })); toast(msg); } catch (e) { toast('Không lưu được'); } };
+  $('vAdd').addEventListener('click', () => {
+    const s = $('vS').value, e = $('vE').value;
+    if (!s || !e || e < s) { toast('Chọn ngày bắt đầu và ngày kết thúc'); return; }
+    saveVac(vacs().concat([{ s, e }]), 'Đã thêm kỳ nghỉ'); $('vS').value = $('vE').value = '';
+  });
+  $('vacList').addEventListener('click', (ev) => { const b = ev.target.closest('[data-v]'); if (b) saveVac(vacs().filter((v, i) => i !== +b.dataset.v), 'Đã xóa kỳ nghỉ'); });
   $('prevP').addEventListener('click', () => stepP(-1));
   $('nextP').addEventListener('click', () => stepP(1));
   $('backCur').addEventListener('click', () => { viewKey = null; render(); });
